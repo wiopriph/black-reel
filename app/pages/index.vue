@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LocationQueryValue } from 'vue-router';
+import type { MovieSummary } from '~/utils/movies';
 
 
 type FilterOption = {
@@ -7,20 +8,7 @@ type FilterOption = {
   count: number
 };
 
-type Movie = {
-  id: number
-  name: string | null
-  origin_name: string | null
-  year: number | null
-  type: string | null
-  quality: string | null
-  poster: string | null
-  genre_text: string | null
-  country_text: string | null
-};
-
 type FilterKey = 'q' | 'type' | 'genre' | 'country' | 'year';
-type ChipKey = Exclude<FilterKey, 'q'>;
 
 type Filters = Record<FilterKey, string> & {
   page: number
@@ -30,21 +18,7 @@ const route = useRoute();
 const router = useRouter();
 
 const pageSize = 24;
-
-const typeLabels: Record<string, string> = {
-  'film': 'Фильм',
-  'series': 'Сериал',
-  'cartoon': 'Мультфильм',
-  'cartoon-series': 'Мультсериал',
-  'anime-series': 'Аниме-сериал',
-  'anime-film': 'Аниме',
-  'tv-show': 'ТВ-шоу',
-};
-
-const filterSelectUi = {
-  base: 'h-12 justify-between px-4 text-base font-normal',
-  trailingIcon: 'size-5',
-};
+const searchDebounceMs = 300;
 
 function queryString(value: LocationQueryValue | LocationQueryValue[] | undefined) {
   const first = Array.isArray(value) ? value[0] : value;
@@ -67,16 +41,39 @@ const filters = computed<Filters>(() => ({
   page: queryPage(route.query.page),
 }));
 
+const searchInput = useTemplateRef<{ inputRef: HTMLInputElement | null }>('searchInput');
 const search = ref(filters.value.q);
 
-watch(() => filters.value.q, (q) => {
-  search.value = q;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+let lastPushedSearch = filters.value.q;
+
+// Skip echoes of our own navigation so the route does not overwrite text typed in the meantime.
+watch(() => filters.value.q, (value) => {
+  if (value !== lastPushedSearch) {
+    lastPushedSearch = value;
+    search.value = value;
+  }
 });
 
-watch(search, (q) => {
-  if (q !== filters.value.q) {
-    setFilter('q', q);
-  }
+watch(search, (value) => {
+  clearTimeout(searchTimer);
+
+  searchTimer = setTimeout(() => {
+    if (value !== filters.value.q) {
+      lastPushedSearch = value;
+      setFilter('q', value);
+    }
+  }, searchDebounceMs);
+});
+
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer);
+});
+
+defineShortcuts({
+  '/': () => {
+    searchInput.value?.inputRef?.focus();
+  },
 });
 
 const { data: filterData } = await useFetch('/api/filters');
@@ -96,43 +93,57 @@ const { data, status } = await useFetch('/api/movies', {
   watch: [queryParams],
 });
 
-const typeOptions = computed(() => ((filterData.value?.types ?? []) as FilterOption[]).map(item => ({
-  label: `${typeLabels[item.value] ?? item.value}`,
-  value: item.value,
-})));
+const typeTabs = computed(() => {
+  const types = (filterData.value?.types ?? []) as FilterOption[];
+  const totalCount = types.reduce((sum, item) => sum + item.count, 0);
 
-const genreOptions = computed(() => ((filterData.value?.genres ?? []) as FilterOption[]).map(item => ({
-  label: `${item.value}`,
-  value: item.value,
-})));
+  return [
+    { value: '', label: 'Все', count: totalCount },
+    ...types.map(item => ({
+      value: item.value,
+      label: movieTypePluralLabels[item.value] ?? item.value,
+      count: item.count,
+    })),
+  ].map(tab => ({
+    ...tab,
+    count: formatCount(tab.count),
+    isActive: tab.value === filters.value.type,
+  }));
+});
 
-const countryOptions = computed(() => ((filterData.value?.countries ?? []) as FilterOption[]).map(item => ({
-  label: `${item.value}`,
-  value: item.value,
-})));
+const genreOptions = computed(() => ((filterData.value?.genres ?? []) as FilterOption[]).map(item => item.value));
+const countryOptions = computed(() => ((filterData.value?.countries ?? []) as FilterOption[]).map(item => item.value));
 
 const yearOptions = computed(() => {
   const max = Number(filterData.value?.years?.max ?? new Date().getFullYear());
   const min = Number(filterData.value?.years?.min ?? 1895);
 
-  return Array.from({ length: max - min + 1 }, (_, index) => {
-    const year = String(max - index);
-
-    return { label: year, value: year };
-  });
+  return Array.from({ length: max - min + 1 }, (_, index) => String(max - index));
 });
 
-const movies = computed<Movie[]>(() => (data.value?.items ?? []) as Movie[]);
+const movies = computed<MovieSummary[]>(() => (data.value?.items ?? []) as MovieSummary[]);
 const total = computed(() => Number(data.value?.total ?? 0));
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const isLoading = computed(() => status.value === 'pending');
 
-const activeFilters = computed(() => [
-  filters.value.type && { key: 'type', label: typeLabels[filters.value.type] ?? filters.value.type },
-  filters.value.genre && { key: 'genre', label: filters.value.genre },
-  filters.value.country && { key: 'country', label: filters.value.country },
-  filters.value.year && { key: 'year', label: filters.value.year },
-].filter(Boolean) as { key: ChipKey, label: string }[]);
+const hasActiveFilters = computed(() => Boolean(
+  filters.value.q || filters.value.type || filters.value.genre || filters.value.country || filters.value.year,
+));
+
+const heading = computed(() => movieTypePluralLabels[filters.value.type] ?? 'Каталог');
+
+const countLine = computed(() => (hasActiveFilters.value ?
+  `Найдено: ${formatCount(total.value)}` :
+  `${formatCount(total.value)} в каталоге`));
+
+const selectUi = {
+  base: 'h-10 rounded-full bg-elevated/60 px-4 text-sm ring-default data-[state=open]:ring-accented',
+  placeholder: 'text-muted',
+  content: 'min-w-56',
+};
+
+function activeSelectClass(value: string) {
+  return value ? 'ring-primary/60 text-highlighted' : '';
+}
 
 function navigate(next: Filters) {
   router.replace({
@@ -147,8 +158,8 @@ function navigate(next: Filters) {
   });
 }
 
-function setFilter(key: FilterKey, value: string) {
-  navigate({ ...filters.value, [key]: value, page: 1 });
+function setFilter(key: FilterKey, value: string | null | undefined) {
+  navigate({ ...filters.value, [key]: value ?? '', page: 1 });
 }
 
 function resetFilters() {
@@ -162,21 +173,9 @@ function resetFilters() {
   });
 }
 
-function clearFilter(name: ChipKey) {
-  setFilter(name, '');
-}
-
 function setPage(page: number) {
   navigate({ ...filters.value, page });
   window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function movieTitle(movie: Movie) {
-  return movie.name || movie.origin_name || `#${movie.id}`;
-}
-
-function movieType(movie: Movie) {
-  return movie.type ? typeLabels[movie.type] ?? movie.type : 'Фильм';
 }
 
 useSeoMeta({
@@ -186,219 +185,202 @@ useSeoMeta({
 </script>
 
 <template>
-  <UContainer class="max-w-[1280px] py-7 sm:py-9">
-    <div class="space-y-12">
-      <section class="space-y-6">
-        <UInput
-          v-model="search"
-          icon="i-lucide-search"
-          placeholder="поиск"
-          size="xl"
-          variant="outline"
-          class="w-full"
-          :ui="{ base: 'h-14 text-base sm:text-lg bg-black/40 border-white/40 focus-visible:ring-white/50' }"
-        />
+  <UContainer class="max-w-[1400px] pb-16 pt-8 sm:pt-12">
+    <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <h1 class="font-display text-4xl font-medium uppercase leading-none tracking-wide text-highlighted sm:text-6xl">
+        {{ heading }}
+      </h1>
 
-        <div class="flex flex-wrap items-center gap-4">
-          <USelect
-            v-if="!filters.type"
-            :modelValue="filters.type"
-            :items="typeOptions"
-            placeholder="Тип"
-            size="xl"
-            variant="outline"
-            :ui="filterSelectUi"
-            class="w-36 sm:w-44"
-            @update:model-value="setFilter('type', $event)"
-          />
+      <p class="font-mono text-xs uppercase tracking-[0.18em] text-dimmed sm:pb-1.5">
+        {{ countLine }}
+      </p>
+    </header>
 
+    <section class="mt-6 space-y-4 sm:mt-8">
+      <UInput
+        ref="searchInput"
+        v-model="search"
+        icon="i-lucide-search"
+        placeholder="Название фильма или сериала"
+        size="xl"
+        class="w-full"
+        :ui="{
+          base: 'h-14 rounded-xl bg-elevated/50 ps-12 text-base ring-default placeholder:text-dimmed sm:text-lg',
+          leading: 'ps-4',
+          trailing: 'pe-3',
+        }"
+      >
+        <template #trailing>
           <UButton
-            v-else
+            v-if="search"
+            icon="i-lucide-x"
             color="neutral"
-            size="xl"
-            variant="outline"
-            trailingIcon="i-lucide-x"
-            class="h-12 w-36 justify-between px-4 text-base font-normal sm:w-44"
-            @click="clearFilter('type')"
-          >
-            {{ typeLabels[filters.type] ?? filters.type }}
-          </UButton>
-
-          <USelect
-            v-if="!filters.genre"
-            :modelValue="filters.genre"
-            :items="genreOptions"
-            placeholder="Жанр"
-            size="xl"
-            variant="outline"
-            :ui="filterSelectUi"
-            class="w-40 sm:w-52"
-            @update:model-value="setFilter('genre', $event)"
-          />
-
-          <UButton
-            v-else
-            color="neutral"
-            size="xl"
-            variant="outline"
-            trailingIcon="i-lucide-x"
-            class="h-12 w-40 justify-between px-4 text-base font-normal sm:w-52"
-            @click="clearFilter('genre')"
-          >
-            {{ filters.genre }}
-          </UButton>
-
-          <USelect
-            v-if="!filters.country"
-            :modelValue="filters.country"
-            :items="countryOptions"
-            placeholder="Страна"
-            size="xl"
-            variant="outline"
-            :ui="filterSelectUi"
-            class="w-40 sm:w-52"
-            @update:model-value="setFilter('country', $event)"
-          />
-
-          <UButton
-            v-else
-            color="neutral"
-            size="xl"
-            variant="outline"
-            trailingIcon="i-lucide-x"
-            class="h-12 w-40 justify-between px-4 text-base font-normal sm:w-52"
-            @click="clearFilter('country')"
-          >
-            {{ filters.country }}
-          </UButton>
-
-          <USelect
-            v-if="!filters.year"
-            :modelValue="filters.year"
-            :items="yearOptions"
-            placeholder="Год"
-            size="xl"
-            variant="outline"
-            :ui="filterSelectUi"
-            class="w-32 sm:w-36"
-            @update:model-value="setFilter('year', $event)"
-          />
-
-          <UButton
-            v-else
-            color="neutral"
-            size="xl"
-            variant="outline"
-            trailingIcon="i-lucide-x"
-            class="h-12 w-32 justify-between px-4 text-base font-normal sm:w-36"
-            @click="clearFilter('year')"
-          >
-            {{ filters.year }}
-          </UButton>
-
-          <UButton
-            v-if="activeFilters.length"
-            color="neutral"
-            size="xl"
             variant="ghost"
-            class="h-12"
-            @click="resetFilters"
-          >
-            Сбросить
-          </UButton>
-        </div>
-      </section>
-
-      <section class="space-y-5">
-        <div
-          v-if="isLoading"
-          class="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8"
-        >
-          <USkeleton
-            v-for="item in pageSize"
-            :key="item"
-            class="aspect-[2/3] rounded-md"
+            size="sm"
+            aria-label="Очистить поиск"
+            @click="search = ''"
           />
-        </div>
 
-        <div
-          v-else-if="movies.length"
-          class="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8"
+          <UKbd
+            v-else
+            value="/"
+            class="hidden sm:inline-flex"
+          />
+        </template>
+      </UInput>
+
+      <nav
+        aria-label="Тип"
+        class="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0"
+      >
+        <button
+          v-for="tab in typeTabs"
+          :key="tab.value"
+          type="button"
+          :aria-pressed="tab.isActive"
+          class="flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full px-3.5 text-sm font-medium outline-primary/60 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
+          :class="tab.isActive ? 'bg-accented text-highlighted' : 'text-muted hover:bg-elevated hover:text-highlighted'"
+          @click="setFilter('type', tab.value)"
         >
-          <NuxtLink
-            v-for="movie in movies"
-            :key="movie.id"
-            :to="`/movies/${movie.id}`"
-            class="group block rounded-md focus-visible:outline-3 outline-primary/30"
+          {{ tab.label }}
+
+          <span
+            class="font-mono text-[11px] font-normal"
+            :class="tab.isActive ? 'opacity-70' : 'text-dimmed'"
           >
-            <div class="overflow-hidden rounded-md border border-white/10 bg-zinc-950">
-              <img
-                v-if="movie.poster"
-                :src="movie.poster"
-                :alt="movieTitle(movie)"
-                loading="lazy"
-                class="aspect-[2/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-              >
+            {{ tab.count }}
+          </span>
+        </button>
+      </nav>
 
-              <div
-                v-else
-                class="grid aspect-[2/3] place-items-center bg-zinc-950 text-muted"
-              >
-                <UIcon
-                  name="i-lucide-image-off"
-                  class="size-8"
-                />
-              </div>
-            </div>
-
-            <div class="mt-3 space-y-1">
-              <h2 class="line-clamp-2 min-h-9 text-[13px] font-medium leading-[18px] text-highlighted sm:text-sm">
-                {{ movieTitle(movie) }}
-              </h2>
-
-              <p class="text-xs text-muted sm:text-[13px]">
-                {{ movie.year || '—' }}
-                <span class="mx-1">·</span>
-                {{ movieType(movie) }}
-              </p>
-            </div>
-          </NuxtLink>
-        </div>
-
-        <UAlert
-          v-else
-          icon="i-lucide-search-x"
-          color="neutral"
-          variant="subtle"
-          title="Пленка не найдена"
-          description="Измени запрос или сбрось часть фильтров."
+      <div class="grid grid-cols-2 items-center gap-2.5 sm:flex sm:flex-wrap">
+        <USelectMenu
+          :modelValue="filters.genre || undefined"
+          :items="genreOptions"
+          :searchInput="{ placeholder: 'Найти жанр' }"
+          placeholder="Жанр"
+          clear
+          :content="{ align: 'start' }"
+          :ui="selectUi"
+          class="w-full sm:w-44"
+          :class="activeSelectClass(filters.genre)"
+          @update:model-value="setFilter('genre', $event)"
         />
 
-        <div
-          v-if="totalPages > 1"
-          class="flex items-center justify-center gap-2 pt-2"
+        <USelectMenu
+          :modelValue="filters.country || undefined"
+          :items="countryOptions"
+          :searchInput="{ placeholder: 'Найти страну' }"
+          placeholder="Страна"
+          clear
+          :content="{ align: 'start' }"
+          :ui="selectUi"
+          class="w-full sm:w-44"
+          :class="activeSelectClass(filters.country)"
+          @update:model-value="setFilter('country', $event)"
+        />
+
+        <USelectMenu
+          :modelValue="filters.year || undefined"
+          :items="yearOptions"
+          :searchInput="{ placeholder: 'Год' }"
+          placeholder="Год"
+          clear
+          :content="{ align: 'start' }"
+          :ui="selectUi"
+          class="w-full sm:w-32"
+          :class="activeSelectClass(filters.year)"
+          @update:model-value="setFilter('year', $event)"
+        />
+
+        <UButton
+          v-if="hasActiveFilters"
+          color="neutral"
+          variant="link"
+          icon="i-lucide-rotate-ccw"
+          class="justify-self-start text-muted hover:text-highlighted"
+          @click="resetFilters"
         >
-          <UButton
-            icon="i-lucide-chevron-left"
-            color="neutral"
-            variant="outline"
-            :disabled="filters.page <= 1"
-            @click="setPage(filters.page - 1)"
-          />
+          Сбросить
+        </UButton>
+      </div>
+    </section>
 
-          <span class="min-w-24 text-center text-sm text-muted">
-            {{ filters.page }} / {{ totalPages }}
-          </span>
+    <section class="mt-10">
+      <div
+        v-if="movies.length"
+        class="grid grid-cols-2 gap-x-4 gap-y-8 transition-opacity duration-200 sm:grid-cols-3 sm:gap-x-5 md:grid-cols-4 lg:grid-cols-6"
+        :class="{ 'pointer-events-none opacity-40': isLoading }"
+        :aria-busy="isLoading"
+      >
+        <MovieCard
+          v-for="movie in movies"
+          :key="movie.id"
+          :movie="movie"
+        />
+      </div>
 
-          <UButton
-            icon="i-lucide-chevron-right"
-            color="neutral"
-            variant="outline"
-            :disabled="filters.page >= totalPages"
-            @click="setPage(filters.page + 1)"
-          />
+      <div
+        v-else-if="isLoading"
+        class="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 sm:gap-x-5 md:grid-cols-4 lg:grid-cols-6"
+      >
+        <div
+          v-for="item in pageSize"
+          :key="item"
+        >
+          <USkeleton class="aspect-2/3 rounded-lg" />
+
+          <USkeleton class="mt-3 h-4 w-4/5" />
+
+          <USkeleton class="mt-2 h-3 w-2/5" />
         </div>
-      </section>
-    </div>
+      </div>
+
+      <div
+        v-else
+        class="grid place-items-center rounded-2xl border border-dashed border-accented px-6 py-20 text-center"
+      >
+        <UIcon
+          name="i-lucide-film"
+          class="size-10 text-dimmed"
+        />
+
+        <h2 class="mt-4 font-display text-3xl uppercase tracking-wide text-highlighted">
+          Плёнка не найдена
+        </h2>
+
+        <p class="mt-2 text-sm text-muted">
+          Измени запрос или сбрось часть фильтров.
+        </p>
+
+        <UButton
+          v-if="hasActiveFilters"
+          color="neutral"
+          variant="outline"
+          class="mt-6"
+          @click="resetFilters"
+        >
+          Сбросить всё
+        </UButton>
+      </div>
+
+      <div
+        v-if="total > pageSize"
+        class="mt-12 flex justify-center"
+      >
+        <UPagination
+          :page="filters.page"
+          :total="total"
+          :itemsPerPage="pageSize"
+          :siblingCount="1"
+          showEdges
+          color="neutral"
+          variant="ghost"
+          activeColor="neutral"
+          activeVariant="subtle"
+          @update:page="setPage"
+        />
+      </div>
+    </section>
   </UContainer>
 </template>

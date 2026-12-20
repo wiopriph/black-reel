@@ -2,19 +2,54 @@
 @import "@nuxt/ui";
 
 @theme static {
-  --font-sans: 'Public Sans', sans-serif;
+  --font-sans: 'Onest', sans-serif;
+  --font-display: 'Oswald', sans-serif;
+  --font-mono: 'IBM Plex Mono', monospace;
+}
+
+/* Night palette: near-black surfaces, off-white text instead of pure white, a muted accent. */
+.dark {
+  --ui-primary: #b3925f;
+
+  --ui-bg: #040404;
+  --ui-bg-muted: #0a0a09;
+  --ui-bg-elevated: #121110;
+  --ui-bg-accented: #1e1c1a;
+
+  --ui-border: #1f1d1b;
+  --ui-border-muted: #151413;
+  --ui-border-accented: #34312d;
+
+  --ui-text-highlighted: #ece7df;
+  --ui-text: #d6d0c7;
+  --ui-text-toned: #b9b2a9;
+  --ui-text-muted: #99928a;
+  --ui-text-dimmed: #7d766f;
+
+  --ui-radius: 0.375rem;
 }
 
 html {
-  background: #030303;
+  color-scheme: dark;
+  background: #040404;
+  scrollbar-color: #34312d #040404;
 }
 
 body {
   min-width: 320px;
-  background: #030303;
+  background-color: #040404;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.025 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 ::selection {
-  background: rgba(220, 38, 38, 0.45);
-  color: white;
+  background: rgb(179 146 95 / 0.35);
+  color: #ece7df;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

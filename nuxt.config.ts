@@ -10,6 +10,19 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/main.css'],
 
+  // Dark only: the class is static so a stored or system light preference cannot switch the theme.
+  app: {
+    head: {
+      htmlAttrs: {
+        class: 'dark',
+      },
+    },
+  },
+
+  ui: {
+    colorMode: false,
+  },
+
   compatibilityDate: '2026-06-30',
 
   nitro: {

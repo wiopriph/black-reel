@@ -69,7 +69,7 @@ export default defineEventHandler(async (event) => {
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const orderSql = fts ?
     'ORDER BY rank, m.year DESC, m.id DESC' :
-    'ORDER BY m.activate_time DESC, m.id DESC';
+    'ORDER BY m.id ASC';
 
   const [itemsResult, totalResult] = await db.batch<Record<string, unknown>>([
     db.prepare(`
