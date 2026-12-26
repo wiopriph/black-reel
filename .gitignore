@@ -10,6 +10,9 @@
 .wrangler
 dist
 
+# Movie catalogue
+data/*.sqlite*
+
 # Node dependencies
 node_modules
 
